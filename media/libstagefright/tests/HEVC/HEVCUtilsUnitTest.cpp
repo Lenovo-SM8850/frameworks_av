@@ -128,6 +128,9 @@ TEST_P(HEVCUtilsUnitTest, NALUnitTest) {
             ASSERT_TRUE(status) << "Unable to write NAL Unit data";
 
             index++;
+        } else if (type == "AUD") {
+            ASSERT_EQ(OK, hevcParams.addNalUnit(nalUnit, nalUnitLength));
+            EXPECT_EQ(static_cast<size_t>(index), hevcParams.getNumNalUnits());
         } else {
             err = hevcParams.addNalUnit(nalUnit, nalUnitLength);
             ASSERT_NE(err, (status_t)OK) << "Invalid NAL Unit added, type: " << type;
@@ -174,6 +177,18 @@ TEST_P(HEVCUtilsUnitTest, NALUnitTest) {
 
     ASSERT_GT(hvccBoxSize, kHvccBoxMinSize)
             << "Hvcc box size must be greater than " << kHvccBoxMinSize;
+
+    const uint8_t aud[] = {0x46, 0x01, 0x10};
+    const size_t count = hevcParams.getNumNalUnits();
+    ASSERT_EQ(OK, hevcParams.addNalUnit(aud, sizeof(aud)));
+    EXPECT_EQ(count, hevcParams.getNumNalUnits());
+    size_t withAudSize = kHvccBoxMaxSize;
+    std::unique_ptr<uint8_t[]> withAud(new uint8_t[kHvccBoxMaxSize]);
+    ASSERT_EQ(OK, hevcParams.makeHvcc(withAud.get(), &withAudSize, kNALSizeLength));
+    ASSERT_EQ(hvccBoxSize, withAudSize);
+    for (size_t i = 0; i < hvccBoxSize; ++i) {
+        ASSERT_EQ(hvcc[i], withAud[i]);
+    }
 
     int16_t frameRate = hvcc[kHvccBoxMinSize - 1] | (hvcc[kHvccBoxMinSize] << 8);
     if (frameRate != mFrameRate)
