@@ -96,6 +96,7 @@ cc_library {
         "libactivitymanager_aidl",
         "libbinder",
         "libbinder_ndk",
+        "libcutils",
         "liblog",
         "libmedia",
         "libmediautils",

@@ -19,16 +19,21 @@
 #define LOG_TAG "ResourceManagerService"
 #include <utils/Log.h>
 
+#include <unistd.h>
+
+#include <android/binder_ibinder.h>
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
 #include <binder/IPCThreadState.h>
 #include <binder/IServiceManager.h>
+#include <cutils/properties.h>
 #include <cutils/sched_policy.h>
 #include <media/MediaResourcePolicy.h>
 #include <media/stagefright/foundation/ABase.h>
 #include <mediautils/BatteryNotifier.h>
 #include <mediautils/ProcessInfo.h>
 #include <mediautils/SchedulingPolicyService.h>
+#include <private/android_filesystem_config.h>
 #include <com_android_media_codec_flags.h>
 
 #include "ResourceManagerMetrics.h"
@@ -248,6 +253,24 @@ ResourceManagerService::~ResourceManagerService() {}
 void ResourceManagerService::setObserverService(
         const std::shared_ptr<ResourceObserverService>& observerService) {
     mObserverService = observerService;
+}
+
+Status ResourceManagerService::isVideoMotionEnabled(int32_t uid, bool* _aidl_return) {
+    if (uid < 0) {
+        return Status::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+    }
+
+    // NuPlayer queries from a mediaserver looper with the UID verified by MediaPlayerService.
+    // A delegated UID is valid only for such a local call outside an incoming transaction.
+    if (static_cast<uid_t>(uid) != AIBinder_getCallingUid() &&
+            (AIBinder_isHandlingTransaction() || getuid() != AID_MEDIA)) {
+        ALOGW("%s: uid %d rejected for calling uid %d", __FUNCTION__, uid, AIBinder_getCallingUid());
+        return Status::fromExceptionCode(EX_SECURITY);
+    }
+
+    const std::string key = "sys.lenovo.video_motion.uid." + std::to_string(uid);
+    *_aidl_return = property_get_bool(key.c_str(), false);
+    return Status::ok();
 }
 
 Status ResourceManagerService::config(const std::vector<MediaResourcePolicyParcel>& policies) {
