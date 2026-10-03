@@ -217,4 +217,6 @@ interface IResourceManagerService {
      * @return true if resources are likely available, false otherwise.
      */
     boolean checkResourceAvailability(in MediaResourceParcel[] resourcesNeeded);
+
+    boolean isVideoMotionEnabled(int uid);
 }

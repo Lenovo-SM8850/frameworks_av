@@ -125,6 +125,8 @@ public:
     Status checkResourceAvailability(const std::vector<MediaResourceParcel>& resourcesNeeded,
                                      bool* _aidl_return) override;
 
+    Status isVideoMotionEnabled(int32_t uid, bool* _aidl_return) override;
+
     // To remove a client and all the resources associated with that completely.
     virtual Status removeResource(const ClientInfoParcel& clientInfo, bool checkValid);
 
