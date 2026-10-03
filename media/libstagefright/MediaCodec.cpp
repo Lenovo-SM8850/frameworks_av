@@ -31,6 +31,7 @@
 #include <C2Buffer.h>
 
 #include "include/SoftwareRenderer.h"
+#include "include/CodecPlaybackPolicy.h"
 
 #include <android_media_codec.h>
 #include <android_media_tv_flags.h>
@@ -446,6 +447,9 @@ struct MediaCodec::ResourceManagerServiceProxy :
     void notifyClientStopped(ClientConfigParcel& clientConfig);
     void notifyClientConfigChanged(ClientConfigParcel& clientConfig);
 
+    uid_t clientUid() const { return mUid; }
+    bool isVideoMotionEnabled();
+
     inline void setCodecName(const char* name) {
         mCodecName = name;
     }
@@ -463,6 +467,12 @@ private:
 
     std::shared_ptr<IResourceManagerService> getService_l();
 
+    // Writers hold mLock and also take mServiceLock for the cached-handle query.
+    void setService_l(std::shared_ptr<IResourceManagerService> service) {
+        std::scoped_lock lock{mServiceLock};
+        mService.swap(service);
+    }
+
     // To add/register all the resources currently added/registered with
     // the ResourceManagerService.
     // This function will be called right after the death of the Resource
@@ -478,7 +488,7 @@ private:
         // Unregistering from DeathRecipient notification.
         if (mService != nullptr) {
             AIBinder_unlinkToDeath(mService->asBinder().get(), mDeathRecipient.get(), mCookie);
-            mService = nullptr;
+            setService_l(nullptr);
         }
     }
 
@@ -489,7 +499,7 @@ private:
     void binderDied() {
         std::scoped_lock lock{mLock};
         ALOGE("ResourceManagerService died.");
-        mService = nullptr;
+        setService_l(nullptr);
         mBinderDied = true;
         // start an async operation that will reconnect with the RM and
         // re-registers all the resources.
@@ -534,6 +544,7 @@ private:
     std::set<MediaResourceParcel> mMediaResourceParcel;
     std::shared_ptr<IResourceManagerClient> mClient;
     ::ndk::ScopedAIBinder_DeathRecipient mDeathRecipient;
+    std::mutex mServiceLock;
     std::shared_ptr<IResourceManagerService> mService;
     BinderDiedContext* mCookie;
 };
@@ -576,8 +587,7 @@ status_t MediaCodec::ResourceManagerServiceProxy::init() {
         }
     }
 
-    mService = getService_l();
-    if (mService == nullptr) {
+    if (getService_l() == nullptr) {
         return DEAD_OBJECT;
     }
 
@@ -628,7 +638,7 @@ std::shared_ptr<IResourceManagerService> MediaCodec::ResourceManagerServiceProxy
 
     // Get binder interface to resource manager.
     ::ndk::SpAIBinder binder(AServiceManager_waitForService("media.resource_manager"));
-    mService = IResourceManagerService::fromBinder(binder);
+    setService_l(IResourceManagerService::fromBinder(binder));
     if (mService == nullptr) {
         ALOGE("Failed to get ResourceManagerService");
         return mService;
@@ -652,6 +662,18 @@ std::shared_ptr<IResourceManagerService> MediaCodec::ResourceManagerServiceProxy
     }
 
     return mService;
+}
+
+bool MediaCodec::ResourceManagerServiceProxy::isVideoMotionEnabled() {
+    std::shared_ptr<IResourceManagerService> service;
+    {
+        // The main proxy lock can be held while waiting for service reconnection.
+        std::scoped_lock lock{mServiceLock};
+        service = mService;
+    }
+    bool enabled = false;
+    return service != nullptr &&
+            service->isVideoMotionEnabled(static_cast<int32_t>(mUid), &enabled).isOk() && enabled;
 }
 
 void MediaCodec::ResourceManagerServiceProxy::reRegisterAllResources_l() {
@@ -3008,7 +3030,26 @@ status_t MediaCodec::configure(
     }
 
     sp<AMessage> msg = new AMessage(kWhatConfigure, this);
-    msg->setMessage("format", format);
+    // The resource manager checks the enable bit for the attributed codec client UID.
+    // Keep this at configure time: this VPP implementation cannot enable FRC
+    // after decoding has started. Exclude protected/tunneled/HDR playback.
+    sp<AMessage> codecFormat = format;
+    int32_t tunneled = 0;
+    int32_t transfer = 0;
+    format->findInt32("feature-tunneled-playback", &tunneled);
+    format->findInt32("color-transfer", &transfer);
+    if (!(flags & CONFIGURE_FLAG_ENCODE) && surface != nullptr
+            && crypto == nullptr && descrambler == nullptr && !(mFlags & kFlagIsSecure)
+            && !tunneled && transfer != ColorUtils::kColorTransferST2084
+            && transfer != ColorUtils::kColorTransferHLG
+            && codecplaybackpolicy::supportsFrameInterpolation(mComponentName.c_str())
+            && mResourceManagerProxy->isVideoMotionEnabled()) {
+        codecFormat = format->dup();
+        codecplaybackpolicy::applyFrameInterpolation(codecFormat);
+        ALOGI("Lenovo video MEMC: configuring 2X for uid %d (%s)",
+                static_cast<int32_t>(mResourceManagerProxy->clientUid()), mComponentName.c_str());
+    }
+    msg->setMessage("format", codecFormat);
     msg->setInt32("flags", flags);
     msg->setObject("surface", surface);
 

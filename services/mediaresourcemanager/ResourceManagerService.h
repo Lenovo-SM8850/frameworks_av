@@ -122,6 +122,8 @@ public:
     Status checkResourceAvailability(const std::vector<MediaResourceParcel>& resourcesNeeded,
                                      bool* _aidl_return) override;
 
+    Status isVideoMotionEnabled(int32_t uid, bool* _aidl_return) override;
+
 protected:
     // To get notifications when a resource is added for the first time.
     void onFirstAdded(const MediaResourceParcel& res, uid_t uid);
