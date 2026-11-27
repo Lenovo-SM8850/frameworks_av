@@ -183,6 +183,8 @@ public:
     virtual bool isSpatializer() const = 0;
     virtual bool isEffect(const effect_uuid_t &uuid) const = 0;
 
+    status_t configurationStatus() const { return static_cast<status_t>(status()); }
+
     virtual status_t setHapticScale_l(int id, os::HapticScale hapticScale)
             REQUIRES(audio_utils::EffectChain_Mutex) EXCLUDES_EffectBase_Mutex = 0;
     virtual status_t setVibratorInfo_l(const media::AudioVibratorInfo& vibratorInfo)
