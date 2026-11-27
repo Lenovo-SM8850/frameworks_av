@@ -3055,17 +3055,40 @@ sp<IAfThreadBase> AudioFlinger::openOutput_l(audio_module_handle_t module,
     playback_track_metadata_v7_t trackMetadata;
     trackMetadata.base.usage = attributes.usage;
 
+    // A software A2DP spatializer uses the Bluetooth module's ordinary PCM
+    // mix port. SPATIALIZER selects the framework thread only for this stream.
+    const bool softwareA2dpSpatializer = *flags == AUDIO_OUTPUT_FLAG_SPATIALIZER
+            && audio_is_a2dp_out_device(deviceType)
+            && strcmp(outHwDev->moduleName(), AUDIO_HARDWARE_MODULE_ID_BLUETOOTH) == 0;
+    auto halFlags = softwareA2dpSpatializer ? AUDIO_OUTPUT_FLAG_NONE : *flags;
+    const audio_config_t requestedConfig = *halConfig;
     status_t status = outHwDev->openOutputStream(
             &outputStream,
             *output,
             deviceType,
-            flags,
+            &halFlags,
             halConfig,
             address.c_str(),
             {trackMetadata},
             mixPortHalId);
 
     mHardwareStatus = AUDIO_HW_IDLE;
+
+    if (softwareA2dpSpatializer && status == NO_ERROR) {
+        const audio_config_base_t actual = outputStream->getAudioProperties();
+        if (actual.sample_rate != requestedConfig.sample_rate
+                || actual.channel_mask != AUDIO_CHANNEL_OUT_STEREO
+                || actual.format != requestedConfig.format
+                || !IAfThreadBase::isValidPcmSinkFormat(actual.format)) {
+            ALOGW("%s unsuitable software A2DP spatializer sink: %u/%#x/%#x", __func__,
+                    actual.sample_rate, actual.channel_mask, actual.format);
+            delete outputStream;
+            return nullptr;
+        }
+        outputStream->flags = *flags;
+    } else if (!softwareA2dpSpatializer) {
+        *flags = halFlags;
+    }
 
     if (status == NO_ERROR) {
         if (*flags & AUDIO_OUTPUT_FLAG_MMAP_NOIRQ) {
@@ -3135,7 +3158,7 @@ status_t AudioFlinger::openOutput(const media::OpenOutputRequest& request,
     audio_attributes_t attributes = VALUE_OR_RETURN_STATUS(
             aidl2legacy_AudioAttributes_audio_attributes_t(request.attributes));
 
-    audio_io_handle_t output;
+    audio_io_handle_t output = AUDIO_IO_HANDLE_NONE;
 
     ALOGI("openOutput() this %p, module %d Device %s, SamplingRate %d, Format %#08x, "
               "Channels %#x, flags %#x",
@@ -3280,7 +3303,18 @@ status_t AudioFlinger::closeOutput_nonvirtual(audio_io_handle_t output)
                     // do not use a reference as we will be changing the thread's effect chains.
                     std::vector<sp<IAfEffectChain>> effectChains =
                             playbackThread->getEffectChains_l();
+                    const auto* stream = playbackThread->getOutput_l();
+                    const bool softwareA2dpSpatializer =
+                            playbackThread->type() == IAfThreadBase::SPATIALIZER
+                            && stream != nullptr
+                            && strcmp(stream->audioHwDev->moduleName(),
+                                      AUDIO_HARDWARE_MODULE_ID_BLUETOOTH) == 0;
                     for (const auto& ec : effectChains) {
+                        if (softwareA2dpSpatializer
+                                && ec->sessionId() == AUDIO_SESSION_OUTPUT_STAGE) {
+                            // This renderer belongs to the closing Bluetooth endpoint.
+                            continue;
+                        }
                         moveEffectChain_ll(ec->sessionId(), playbackThread.get(),
                                 dstThread.get());
                     }
