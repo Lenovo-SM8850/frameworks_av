@@ -46,6 +46,7 @@
 #include <com_android_media_audio.h>
 #include <com_android_media_audioserver.h>
 #include <cutils/bitops.h>
+#include <cutils/properties.h>
 #include <error/expected_utils.h>
 #include <media/AudioParameter.h>
 #include <policy.h>
@@ -1308,9 +1309,71 @@ sp<IOProfile> AudioPolicyManager::searchCompatibleProfileHwModules (
 
 }
 
+static bool isSoftwareA2dpSpatializerOutput(const sp<SwAudioOutputDescriptor>& output) {
+    return output != nullptr && !output->isDuplicated()
+            && output->mFlags == AUDIO_OUTPUT_FLAG_SPATIALIZER
+            && output->mProfile->getFlags() == AUDIO_OUTPUT_FLAG_NONE
+            && strcmp(output->mProfile->getModuleName(), AUDIO_HARDWARE_MODULE_ID_BLUETOOTH) == 0;
+}
+
+sp<DeviceDescriptor> AudioPolicyManager::getSoftwareA2dpSpatializerDevice(
+        const AudioDeviceTypeAddrVector& devices) const {
+    static const bool enabled = property_get_bool("ro.audio.spatializer_enabled", false);
+    if (!enabled || devices.size() != 1 || devices.front().getAddress()[0] == '\0') {
+        return nullptr;
+    }
+
+    const DeviceVector selected = mAvailableOutputDevices.getDevicesFromDeviceTypeAddrVec(devices);
+    if (selected.size() != 1) {
+        return nullptr;
+    }
+    const auto& device = selected[0];
+    const auto codec = device->getEncodedFormat();
+    if (!audio_is_a2dp_out_device(device->type()) || device->address().empty()
+            || (codec != AUDIO_FORMAT_SSC && codec != AUDIO_FORMAT_AAC_ELD)
+            || strcmp(device->getModuleName(), AUDIO_HARDWARE_MODULE_ID_BLUETOOTH) != 0) {
+        return nullptr;
+    }
+
+    return device;
+}
+
+sp<SwAudioOutputDescriptor> AudioPolicyManager::getSoftwareA2dpSpatializerCandidate(
+        const sp<DeviceDescriptor>& device) const {
+    if (device == nullptr) {
+        return nullptr;
+    }
+    const DeviceVector selected(device);
+    for (size_t i = 0; i < mOutputs.size(); ++i) {
+        const auto& output = mOutputs.valueAt(i);
+        if (output->isDuplicated() || output->devices() != selected
+                || output->getModuleHandle() != device->getModuleHandle()
+                || output->mProfile->getFlags() != AUDIO_OUTPUT_FLAG_NONE
+                || output->mProfile->getName() != "a2dp output"
+                || output->mProfile->maxOpenCount != 1
+                || output->mPolicyMix.promote() != nullptr
+                || output->mPreferredAttrInfo != nullptr) {
+            continue;
+        }
+        // Use the codec's existing PCM configuration, including the higher
+        // rate for UHQ. AudioFlinger rejects configurations the effect cannot open.
+        if ((output->mFlags == AUDIO_OUTPUT_FLAG_NONE || isSoftwareA2dpSpatializerOutput(output))
+                && output->getSamplingRate() != 0
+                && output->getChannelMask() == AUDIO_CHANNEL_OUT_STEREO
+                && audio_is_linear_pcm(output->getFormat())) {
+            return output;
+        }
+    }
+    return nullptr;
+}
+
 sp<IOProfile> AudioPolicyManager::getSpatializerOutputProfile(
         const audio_config_t *config __unused, const AudioDeviceTypeAddrVector &devices) const
 {
+    if (const auto device = getSoftwareA2dpSpatializerDevice(devices); device != nullptr) {
+        const auto output = getSoftwareA2dpSpatializerCandidate(device);
+        return output != nullptr ? output->mProfile : nullptr;
+    }
     for (const auto& hwModule : mHwModules) {
         for (const auto& curProfile : hwModule->getOutputProfiles()) {
             if (curProfile->getFlags() != AUDIO_OUTPUT_FLAG_SPATIALIZER) {
@@ -7028,7 +7091,10 @@ void AudioPolicyManager::checkVirtualizerClientRoutes() {
             AudioDeviceTypeAddrVector devicesTypeAddress = devices.toTypeAddrVector();
             audio_config_base_t clientConfig = client->config();
             audio_config_t config = audio_config_initializer(&clientConfig);
+            const auto softwareOutput = getSoftwareA2dpSpatializerCandidate(
+                    getSoftwareA2dpSpatializerDevice(devicesTypeAddress));
             if (desc != mSpatializerOutput
+                    && (softwareOutput == nullptr || softwareOutput == mSpatializerOutput)
                     && canBeSpatializedInt(&attr, &config, devicesTypeAddress)) {
                 clientsToInvalidate.push_back(client->portId());
             }
@@ -7062,6 +7128,49 @@ bool AudioPolicyManager::isOutputOnlyAvailableRouteToSomeDevice(
 }
 
 
+sp<SwAudioOutputDescriptor> AudioPolicyManager::replaceSoftwareA2dpOutput(
+        const sp<SwAudioOutputDescriptor>& output, const audio_config_base_t* mixerConfig) {
+    const auto profile = output->mProfile;
+    const DeviceVector devices = mAvailableOutputDevices.filter(output->devices());
+    const audio_config_base_t sinkConfig = output->getConfig();
+    const audio_config_t halConfig = audio_config_initializer(&sinkConfig);
+
+    // closeOutput also closes the speaker/A2DP duplicate and invalidates its
+    // tracks. AudioFlinger releases the HAL stream before closeOutput returns.
+    closeOutput(output->mIoHandle);
+    sp<SwAudioOutputDescriptor> replacement;
+    if (!devices.empty() && profile->canOpenNewIo()) {
+        if (mixerConfig != nullptr) {
+            replacement = openOutputWithProfileAndDevice(
+                    profile, devices, mixerConfig, &halConfig, AUDIO_OUTPUT_FLAG_SPATIALIZER);
+            if (replacement != nullptr && !replacement->isRouted()) {
+                closeOutput(replacement->mIoHandle);
+                replacement.clear();
+            }
+        }
+        if (replacement == nullptr) {
+            replacement = openOutputWithProfileAndDevice(
+                    profile, devices, nullptr, &halConfig);
+            if (replacement != nullptr && !replacement->isRouted()) {
+                closeOutput(replacement->mIoHandle);
+                replacement.clear();
+            }
+            if (replacement == nullptr) {
+                replacement = openOutputWithProfileAndDevice(profile, devices);
+                if (replacement != nullptr && !replacement->isRouted()) {
+                    closeOutput(replacement->mIoHandle);
+                    replacement.clear();
+                }
+                ALOGE_IF(replacement == nullptr, "%s could not restore A2DP PCM", __func__);
+            }
+        }
+    }
+
+    mPreviousOutputs = mOutputs;
+    mpClientInterface->onAudioPortListUpdate();
+    return replacement;
+}
+
 status_t AudioPolicyManager::getSpatializerOutput(const audio_config_base_t *mixerConfig,
                                                         const audio_attributes_t *attr,
                                                         audio_io_handle_t *output) {
@@ -7070,6 +7179,17 @@ status_t AudioPolicyManager::getSpatializerOutput(const audio_config_base_t *mix
     DeviceVector devices = mEngine->getOutputDevicesForAttributes(*attr, /* uid */ 0, nullptr,
                                                                   false);
     AudioDeviceTypeAddrVector devicesTypeAddress = devices.toTypeAddrVector();
+    auto softwareOutput = getSoftwareA2dpSpatializerCandidate(
+            getSoftwareA2dpSpatializerDevice(devicesTypeAddress));
+    if (isSoftwareA2dpSpatializerOutput(mSpatializerOutput)
+            && mSpatializerOutput != softwareOutput) {
+        // Restore normal playback on the old port before considering a new sink.
+        const auto previousOutput = mSpatializerOutput;
+        replaceSoftwareA2dpOutput(previousOutput, nullptr);
+        softwareOutput = getSoftwareA2dpSpatializerCandidate(
+            getSoftwareA2dpSpatializerDevice(devicesTypeAddress));
+    }
+
     audio_config_t *configPtr = nullptr;
     audio_config_t config;
     if (mixerConfig != nullptr) {
@@ -7092,7 +7212,8 @@ status_t AudioPolicyManager::getSpatializerOutput(const audio_config_base_t *mix
     for (size_t i = 0; i < mOutputs.size(); i++) {
         sp<SwAudioOutputDescriptor> desc = mOutputs.valueAt(i);
         if (!desc->isDuplicated()
-                && (desc->mFlags & AUDIO_OUTPUT_FLAG_SPATIALIZER) != 0) {
+                && (desc->mFlags & AUDIO_OUTPUT_FLAG_SPATIALIZER) != 0
+                && !isSoftwareA2dpSpatializerOutput(desc)) {
             spatializerOutputs.push_back(desc);
             ALOGV("%s adding opened spatializer Output %d", __func__, desc->mIoHandle);
         }
@@ -7121,7 +7242,19 @@ status_t AudioPolicyManager::getSpatializerOutput(const audio_config_base_t *mix
         }
     }
 
-    if (mSpatializerOutput == nullptr) {
+    if (softwareOutput != nullptr) {
+        if (!isSoftwareA2dpSpatializerOutput(softwareOutput)
+                || (mixerConfig != nullptr
+                        && softwareOutput->mMixerChannelMask != mixerConfig->channel_mask)) {
+            audio_config_base_t softwareMixerConfig = softwareOutput->getConfig();
+            softwareMixerConfig.channel_mask = mixerConfig != nullptr
+                    ? mixerConfig->channel_mask : AUDIO_CHANNEL_OUT_5POINT1;
+            softwareOutput = replaceSoftwareA2dpOutput(softwareOutput, &softwareMixerConfig);
+        }
+        if (isSoftwareA2dpSpatializerOutput(softwareOutput)) {
+            mSpatializerOutput = softwareOutput;
+        }
+    } else if (mSpatializerOutput == nullptr) {
         sp<SwAudioOutputDescriptor> desc =
                 openOutputWithProfileAndDevice(profile, devices, mixerConfig);
         if (desc != nullptr) {
@@ -7154,6 +7287,10 @@ status_t AudioPolicyManager::releaseSpatializerOutput(audio_io_handle_t output) 
         return BAD_VALUE;
     }
 
+    if (isSoftwareA2dpSpatializerOutput(mSpatializerOutput)) {
+        const auto previousOutput = mSpatializerOutput;
+        return replaceSoftwareA2dpOutput(previousOutput, nullptr) != nullptr ? OK : NO_INIT;
+    }
     if (!isOutputOnlyAvailableRouteToSomeDevice(mSpatializerOutput)) {
         ALOGV("%s closing spatializer output %d", __func__, mSpatializerOutput->mIoHandle);
         closeOutput(mSpatializerOutput->mIoHandle);
@@ -8690,6 +8827,11 @@ uint32_t AudioPolicyManager::setOutputDevices(const char *caller,
     // filter devices according to output selected
     DeviceVector filteredDevices = outputDesc->filterRoutableDevices(devices);
     DeviceVector prevDevices = outputDesc->devices();
+    if (isSoftwareA2dpSpatializerOutput(outputDesc)) {
+        // Keep the spatializer stream bound to its original Bluetooth endpoint.
+        // A route change restores a plain PCM output before using another sink.
+        filteredDevices = prevDevices.filter(filteredDevices);
+    }
     DeviceVector availPrevDevices = mAvailableOutputDevices.filter(prevDevices);
 
     ALOGV("%s %s prevDevice %s", __func__, logPrefix.c_str(),
@@ -8763,7 +8905,15 @@ uint32_t AudioPolicyManager::setOutputDevices(const char *caller,
         resetOutputDevice(outputDesc, delayMs, NULL);
     } else {
         PatchBuilder patchBuilder;
-        patchBuilder.addSource(outputDesc);
+        audio_port_config sourceConfig = {};
+        outputDesc->toAudioPortConfig(&sourceConfig);
+        if (isSoftwareA2dpSpatializerOutput(outputDesc)) {
+            // The Bluetooth HAL stream uses the PCM profile's flags.
+            // SPATIALIZER only selects the AudioFlinger thread.
+            sourceConfig.flags.output =
+                    static_cast<audio_output_flags_t>(outputDesc->mProfile->getFlags());
+        }
+        patchBuilder.addSource(sourceConfig);
         ALOG_ASSERT(filteredDevices.size() <= AUDIO_PATCH_PORTS_MAX, "Too many sink ports");
         for (const auto &filteredDevice : filteredDevices) {
             patchBuilder.addSink(filteredDevice);
@@ -8818,7 +8968,16 @@ bool AudioPolicyManager::shouldBeSpatialized(const audio_attributes_t *attr,
                                              const audio_output_flags_t flags,
                                              audio_session_t session,
                                              const sp<PreferredMixerAttributesInfo>& mixConfInfo) {
-    if (mSpatializerOutput != nullptr && canBeSpatializedInt(attr, config, devices)
+    if (mSpatializerOutput == nullptr) {
+        return false;
+    }
+    const auto softwareOutput = getSoftwareA2dpSpatializerCandidate(
+            getSoftwareA2dpSpatializerDevice(devices));
+    if ((softwareOutput != nullptr || isSoftwareA2dpSpatializerOutput(mSpatializerOutput))
+            && softwareOutput != mSpatializerOutput) {
+        return false;
+    }
+    if (canBeSpatializedInt(attr, config, devices)
             && ((flags & (AUDIO_OUTPUT_FLAG_COMPRESS_OFFLOAD | AUDIO_OUTPUT_FLAG_DIRECT)) == 0)
             && checkHapticCompatibilityOnSpatializerOutput(config, session)
             && mixConfInfo == nullptr) {

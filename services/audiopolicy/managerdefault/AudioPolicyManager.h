@@ -1302,6 +1302,13 @@ private:
         sp<IOProfile> getSpatializerOutputProfile(const audio_config_t *config,
                                                   const AudioDeviceTypeAddrVector &devices) const;
 
+        sp<DeviceDescriptor> getSoftwareA2dpSpatializerDevice(
+                const AudioDeviceTypeAddrVector& devices) const;
+        sp<SwAudioOutputDescriptor> getSoftwareA2dpSpatializerCandidate(
+                const sp<DeviceDescriptor>& device) const;
+        sp<SwAudioOutputDescriptor> replaceSoftwareA2dpOutput(
+                const sp<SwAudioOutputDescriptor>& output, const audio_config_base_t* mixerConfig);
+
         void checkVirtualizerClientRoutes();
 
         /**

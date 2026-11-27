@@ -1698,6 +1698,19 @@ sp<IAfEffectHandle> ThreadBase::createEffect_l(
             }
             effectCreated = true;
 
+            if (mType == SPATIALIZER && effect->isSpatializer()) {
+                const auto* output = asIAfPlaybackThread()->getOutput_l();
+                if (output != nullptr && output->audioHwDev != nullptr
+                        && strcmp(output->audioHwDev->moduleName(),
+                                  AUDIO_HARDWARE_MODULE_ID_BLUETOOTH) == 0) {
+                    // Restore the PCM output if the renderer rejects this stream.
+                    lStatus = effect->configurationStatus();
+                    if (lStatus != NO_ERROR) {
+                        goto Exit;
+                    }
+                }
+            }
+
             // FIXME: use vector of device and address when effect interface is ready.
             effect->setDevices(outDeviceTypeAddrs());
             effect->setInputDevice(inDeviceTypeAddr());
@@ -3445,6 +3458,13 @@ NO_THREAD_SAFETY_ANALYSIS
         }
     }
     mNormalFrameCount = multiplier * mFrameCount;
+    if (mType == SPATIALIZER && mOutput->audioHwDev != nullptr &&
+            strcmp(mOutput->audioHwDev->moduleName(), AUDIO_HARDWARE_MODULE_ID_BLUETOOTH) == 0) {
+        // The renderer accepts 1024-frame blocks on the software Bluetooth output.
+        // The HAL can buffer more, especially at higher sample rates.
+        constexpr size_t kMaxSpatializerBlockFrames = 1024;
+        mNormalFrameCount = std::min(mNormalFrameCount, kMaxSpatializerBlockFrames);
+    }
     // round up to nearest 16 frames to satisfy AudioMixer
     if (hasMixer()) {
         mNormalFrameCount = (mNormalFrameCount + 15) & ~15;
