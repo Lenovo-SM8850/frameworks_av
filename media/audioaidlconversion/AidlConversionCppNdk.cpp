@@ -863,6 +863,8 @@ const detail::AudioFormatPairs& getAudioFormatPairs() {
             {// Note: not in the IANA registry.
              AUDIO_FORMAT_APTX_ADAPTIVE_PLUS,
              make_AudioFormatDescription("audio/vnd.qcom.aptx.plus")},
+            {// Note: not in the IANA registry.
+             AUDIO_FORMAT_SSC, make_AudioFormatDescription("audio/vnd.samsung.ssc")},
     }};
     return pairs;
 }
