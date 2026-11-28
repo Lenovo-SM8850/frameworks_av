@@ -1080,6 +1080,8 @@ protected:
         void checkSpatializedClientsReroute(const sp<SwAudioOutputDescriptor>& outputDesc,
                                             const DeviceVector &devices);
 
+        bool isSpatializerRoutedToBluetoothDevices(
+                const AudioDeviceTypeAddrVector& devices) const;
         bool shouldBeSpatialized(const audio_attributes_t *attr,
                                  const audio_config_t *config,
                                  const AudioDeviceTypeAddrVector &devices,

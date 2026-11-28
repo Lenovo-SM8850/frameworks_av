@@ -7095,6 +7095,7 @@ void AudioPolicyManager::checkVirtualizerClientRoutes() {
                     getSoftwareA2dpSpatializerDevice(devicesTypeAddress));
             if (desc != mSpatializerOutput
                     && (softwareOutput == nullptr || softwareOutput == mSpatializerOutput)
+                    && isSpatializerRoutedToBluetoothDevices(devicesTypeAddress)
                     && canBeSpatializedInt(&attr, &config, devicesTypeAddress)) {
                 clientsToInvalidate.push_back(client->portId());
             }
@@ -8962,13 +8963,32 @@ void AudioPolicyManager::checkSpatializedClientsReroute(
     }
 }
 
+bool AudioPolicyManager::isSpatializerRoutedToBluetoothDevices(
+        const AudioDeviceTypeAddrVector& devices) const {
+    for (const auto& device : devices) {
+        if (!audio_is_a2dp_out_device(device.mType) && !audio_is_ble_out_device(device.mType)) {
+            continue;
+        }
+        if (mSpatializerOutput == nullptr) return false;
+        const auto index = mAudioPatches.indexOfKey(mSpatializerOutput->getPatchHandle());
+        if (index < 0) return false;
+        const auto& patch = mAudioPatches.valueAt(index)->mPatch;
+        const auto* end = patch.sinks + patch.num_sinks;
+        if (std::none_of(patch.sinks, end, [&device](const audio_port_config& sink) {
+                return sink.type == AUDIO_PORT_TYPE_DEVICE && sink.ext.device.type == device.mType
+                        && device.address() == sink.ext.device.address;
+            })) return false;
+    }
+    return true;
+}
+
 bool AudioPolicyManager::shouldBeSpatialized(const audio_attributes_t *attr,
                                              const audio_config_t *config,
                                              const AudioDeviceTypeAddrVector &devices,
                                              const audio_output_flags_t flags,
                                              audio_session_t session,
                                              const sp<PreferredMixerAttributesInfo>& mixConfInfo) {
-    if (mSpatializerOutput == nullptr) {
+    if (mSpatializerOutput == nullptr || !isSpatializerRoutedToBluetoothDevices(devices)) {
         return false;
     }
     const auto softwareOutput = getSoftwareA2dpSpatializerCandidate(
