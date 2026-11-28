@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#include <algorithm>
+
 #include <com_android_media_audio.h>
 #include "SpatializerHelper.h"
 
@@ -56,9 +58,23 @@ bool SpatializerHelper::isModeCompatibleWithDevices(spatialization_mode_t mode,
     return true;
 }
 
+bool SpatializerHelper::isBluetoothHeadphoneRoute(const DeviceTypeSet& devices) {
+    return !devices.empty() &&
+            std::all_of(devices.begin(), devices.end(), [](audio_devices_t device) {
+                return device == AUDIO_DEVICE_OUT_BLUETOOTH_A2DP ||
+                       device == AUDIO_DEVICE_OUT_BLUETOOTH_A2DP_HEADPHONES ||
+                       device == AUDIO_DEVICE_OUT_BLE_HEADSET;
+            });
+}
+
 bool SpatializerHelper::isStereoSpatializationFeatureEnabled(DeviceTypeSet devices) {
     if (!com_android_media_audio_stereo_spatialization()) {
         return false;
+    }
+    // The per-device Spatializer setting controls whether the eligible tracks are routed
+    // to the effect. Limit this eligibility to headphone routes for Bluetooth stereo.
+    if (isBluetoothHeadphoneRoute(devices)) {
+        return true;
     }
     if (property_get_bool("ro.audio.stereo_spatialization_enabled", false)) {
         return true;
