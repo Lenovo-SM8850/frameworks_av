@@ -1134,6 +1134,7 @@ private:
      */
     std::vector<audio_channel_mask_t> getActiveTracksMasks_l(
             audio_io_handle_t output, bool spatializedOnly = true) REQUIRES(mMutex);
+    bool isSpatializerBluetoothHeadphoneRoute_l(audio_io_handle_t output) REQUIRES(mMutex);
 
     mutable audio_utils::mutex mMutex{audio_utils::MutexOrder::kAudioPolicyService_Mutex};
     // prevents concurrent access to AudioPolicy manager functions changing

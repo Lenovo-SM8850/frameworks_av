@@ -187,7 +187,8 @@ class Spatializer : public media::BnSpatializer,
      * is opened and the spatializer engine must be created.
      */
     status_t attachOutput(audio_io_handle_t output,
-                          const std::vector<audio_channel_mask_t>& activeTracksMasks);
+                          const std::vector<audio_channel_mask_t>& activeTracksMasks,
+                          bool bluetoothHeadphones = false);
     /** Called by audio policy service when the special output mixer dedicated to spatialization
      * is closed and the spatializer engine must be release.
      */
@@ -201,7 +202,8 @@ class Spatializer : public media::BnSpatializer,
         mOutput = output;
     }
 
-    void updateActiveTracks(const std::vector<audio_channel_mask_t>& activeTracksMasks);
+    void updateActiveTracks(const std::vector<audio_channel_mask_t>& activeTracksMasks,
+                            bool bluetoothHeadphones = false);
 
     /** Gets the channel mask, sampling rate and format set for the spatializer input. */
     audio_config_base_t getAudioInConfig() const;
@@ -558,6 +560,7 @@ private:
     sp<EngineCallbackHandler> mHandler;
 
     std::vector<audio_channel_mask_t> mActiveTracksMasks GUARDED_BY(mMutex);
+    bool mBluetoothHeadphones GUARDED_BY(mMutex) = false;
     std::vector<audio_latency_mode_t> mSupportedLatencyModes GUARDED_BY(mMutex);
     /** preference order for low latency modes according to persist.bluetooth.hid.transport */
     std::vector<audio_latency_mode_t> mOrderedLowLatencyModes;

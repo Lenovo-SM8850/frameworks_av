@@ -33,6 +33,7 @@
 #include <utils/threads.h>
 #include "AudioRecordClient.h"
 #include "AudioPolicyService.h"
+#include "SpatializerHelper.h"
 #include <hardware_legacy/power.h>
 #include <media/AidlConversion.h>
 #include <media/AudioEffect.h>
@@ -325,8 +326,9 @@ void AudioPolicyService::onFirstRef()
             // Unlock as Spatializer::create() will use the callback and acquire the
             // AudioPolicyService_Mutex.
             mMutex.unlock();
-            mSpatializer = Spatializer::create(this, effectsFactoryHal);
+            auto spatializer = Spatializer::create(this, effectsFactoryHal);
             mMutex.lock();
+            mSpatializer = std::move(spatializer);
         }
         if (mSpatializer == nullptr) {
             // No spatializer created, signal the reason: NO_INIT a failure, OK means intended.
@@ -485,6 +487,7 @@ void AudioPolicyService::onAudioPatchListUpdate()
 
 void AudioPolicyService::doOnAudioPatchListUpdate()
 {
+    doOnUpdateActiveSpatializerTracks();
     audio_utils::lock_guard _l(mNotificationClientsMutex);
     for (size_t i = 0; i < mNotificationClients.size(); i++) {
         mNotificationClients.valueAt(i)->onAudioPatchListUpdate();
@@ -630,11 +633,12 @@ void AudioPolicyService::doOnCheckSpatializer()
         }
         std::vector<audio_channel_mask_t> activeTracksMasks =
                 getActiveTracksMasks_l(newOutput);
+        const bool bluetoothHeadphones = isSpatializerBluetoothHeadphoneRoute_l(newOutput);
         mMutex.unlock();
         // It is OK to call detachOutput() is none is already attached.
         mSpatializer->detachOutput();
         if (status == NO_ERROR && newOutput != AUDIO_IO_HANDLE_NONE) {
-            status = mSpatializer->attachOutput(newOutput, activeTracksMasks);
+            status = mSpatializer->attachOutput(newOutput, activeTracksMasks, bluetoothHeadphones);
         }
         mMutex.lock();
         if (status != NO_ERROR) {
@@ -664,6 +668,33 @@ std::vector<audio_channel_mask_t> AudioPolicyService::getActiveTracksMasks_l(
     return activeTrackMasks;
 }
 
+bool AudioPolicyService::isSpatializerBluetoothHeadphoneRoute_l(audio_io_handle_t output) {
+    if (output == AUDIO_IO_HANDLE_NONE || mAudioPolicyManager == nullptr ||
+            !com_android_media_audio_stereo_spatialization()) {
+        return false;
+    }
+    std::vector<audio_patch> patches;
+    unsigned int generation;
+    if (mAudioPolicyManager->listAudioPatches(patches, &generation) != NO_ERROR) {
+        return false;
+    }
+    DeviceTypeSet devices;
+    for (const auto& patch : patches) {
+        if (patch.num_sources != 1 || patch.sources[0].type != AUDIO_PORT_TYPE_MIX ||
+                patch.sources[0].ext.mix.handle != output) {
+            continue;
+        }
+        for (unsigned int i = 0; i < patch.num_sinks; ++i) {
+            const auto& sink = patch.sinks[i];
+            if (sink.type != AUDIO_PORT_TYPE_DEVICE) {
+                return false;
+            }
+            devices.insert(sink.ext.device.type);
+        }
+    }
+    return SpatializerHelper::isBluetoothHeadphoneRoute(devices);
+}
+
 void AudioPolicyService::onUpdateActiveSpatializerTracks_l() {
     if (mSpatializer == nullptr) {
         return;
@@ -673,16 +704,23 @@ void AudioPolicyService::onUpdateActiveSpatializerTracks_l() {
 
 void AudioPolicyService::doOnUpdateActiveSpatializerTracks()
 {
-    if (mSpatializer == nullptr) {
+    sp<Spatializer> spatializer;
+    {
+        audio_utils::lock_guard _l(mMutex);
+        spatializer = mSpatializer;
+    }
+    if (spatializer == nullptr) {
         return;
     }
-    audio_io_handle_t output = mSpatializer->getOutput();
+    audio_io_handle_t output = spatializer->getOutput();
     std::vector<audio_channel_mask_t> activeTracksMasks;
+    bool bluetoothHeadphones;
     {
         audio_utils::lock_guard _l(mMutex);
         activeTracksMasks = getActiveTracksMasks_l(output);
+        bluetoothHeadphones = isSpatializerBluetoothHeadphoneRoute_l(output);
     }
-    mSpatializer->updateActiveTracks(activeTracksMasks);
+    spatializer->updateActiveTracks(activeTracksMasks, bluetoothHeadphones);
 }
 
 status_t AudioPolicyService::clientCreateAudioPatch(const struct audio_patch *patch,

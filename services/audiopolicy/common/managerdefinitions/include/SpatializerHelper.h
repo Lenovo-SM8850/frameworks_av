@@ -31,27 +31,14 @@ private:
     static bool isModeCompatibleWithDevices(spatialization_mode_t mode,
               DeviceTypeSet devices);
 public:
-    /**
-     * @brief Check if the stereo spatialization feature turned on if:
-     *        - com_android_media_audio_stereo_spatialization flag is on
-     *          AND
-     *          - sysprop "ro.audio.stereo_spatialization_enabled" is true
-     *            OR
-     *          - com_android_media_audio_stereo_spatialization_binaural_transaural flag is on
-     *              AND
-                    - sysprop "ro.audio.stereo_spatialization_binaural_enabled" is true
-     *                   AND
-     *                   - devices is empty or all devices are compatible with binaural
-     *                OR
-     *              - sysprop "ro.audio.stereo_spatialization_transaural_enabled" is true
-     *                   AND
-     *                   - devices is empty or all devices are compatible with transaural
-     * @param  devices set of device types to check for compatibility with enabled
-     *                 spatialization modes
-     * @return true if the stereo spatialization feature is enabled
-     * @return false if the stereo spatialization feature is not enabled
-     */
-    static bool isStereoSpatializationFeatureEnabled(DeviceTypeSet devices);
+  static bool isBluetoothHeadphoneRoute(const DeviceTypeSet& devices);
+
+  /**
+   * Whether stereo tracks can be spatialized for the given output device types.
+   * The feature flag is required. Bluetooth headphone routes are eligible;
+   * other routes and queries without device types follow the product properties.
+   */
+  static bool isStereoSpatializationFeatureEnabled(DeviceTypeSet devices);
 };
 
 } // namespace android

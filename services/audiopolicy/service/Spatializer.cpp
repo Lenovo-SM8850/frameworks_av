@@ -966,7 +966,7 @@ void Spatializer::sortSupportedLatencyModes_l() {
 }
 
 status_t Spatializer::attachOutput(audio_io_handle_t output,
-          const std::vector<audio_channel_mask_t>& activeTracksMasks) {
+          const std::vector<audio_channel_mask_t>& activeTracksMasks, bool bluetoothHeadphones) {
     bool outputChanged = false;
     sp<media::INativeSpatializerCallback> callback;
 
@@ -1000,6 +1000,7 @@ status_t Spatializer::attachOutput(audio_io_handle_t output,
         outputChanged = mOutput != output;
         mOutput = output;
         mActiveTracksMasks = activeTracksMasks;
+        mBluetoothHeadphones = bluetoothHeadphones;
         AudioSystem::addSupportedLatencyModesCallback(this);
 
         std::vector<audio_latency_mode_t> latencyModes;
@@ -1050,6 +1051,7 @@ audio_io_handle_t Spatializer::detachOutput() {
         AudioSystem::removeSupportedLatencyModesCallback(this);
         output = mOutput;
         mOutput = AUDIO_IO_HANDLE_NONE;
+        mBluetoothHeadphones = false;
         mPoseController.reset();
         callback = mSpatializerCallback;
     }
@@ -1083,12 +1085,13 @@ void Spatializer::onSupportedLatencyModesChangedMsg(
 }
 
 void Spatializer::updateActiveTracks(
-        const std::vector<audio_channel_mask_t>& activeTracksMasks) {
+        const std::vector<audio_channel_mask_t>& activeTracksMasks, bool bluetoothHeadphones) {
     audio_utils::lock_guard lock(mMutex);
-    if (mActiveTracksMasks != activeTracksMasks) {
+    if (mActiveTracksMasks != activeTracksMasks || mBluetoothHeadphones != bluetoothHeadphones) {
         mLocalLog.log("%s from %zu to %zu",
                 __func__, mActiveTracksMasks.size(), activeTracksMasks.size());
         mActiveTracksMasks = activeTracksMasks;
+        mBluetoothHeadphones = bluetoothHeadphones;
         checkEngineState_l();
         checkSensorsState_l();
     }
@@ -1185,12 +1188,12 @@ bool Spatializer::containsImmersiveChannelMask(
 }
 
 bool Spatializer::shouldUseHeadTracking_l() const {
-    // Headtracking only available on immersive channel masks or
-    // stereo if enabled by sys prop.
+    // Track immersive content, and stereo content spatialized on Bluetooth headphones
+    // or enabled by the product property.
     if (containsImmersiveChannelMask(mActiveTracksMasks)) {
         return true;
     }
-    if (!property_get_bool("ro.audio.stereo_head_tracking_enabled", false)) {
+    if (!mBluetoothHeadphones && !property_get_bool("ro.audio.stereo_head_tracking_enabled", false)) {
         return false;
     }
     for (auto channelMask : mActiveTracksMasks) {
