@@ -1541,7 +1541,8 @@ bool EffectModule::isDolbyDapSw() const
             && memcmp(&mDescriptor.uuid, &kDolbyDapSwUuid, sizeof(effect_uuid_t)) == 0;
 }
 
-// Dolby effect parameters: output io handle and active track attribute flags
+// Dolby effect parameters: bypass, output io handle and active track attribute flags
+static constexpr int32_t kDolbyParamBypass = 0x12;
 static constexpr int32_t kDolbyParamIoHandle = 0x14;
 static constexpr int32_t kDolbyParamTrackFlags = 0x15;
 
@@ -1568,6 +1569,15 @@ status_t EffectModule::setDolbyTrackFlags(uint32_t flags)
         return NO_ERROR;
     }
     return setDolbyParam(kDolbyParamTrackFlags, static_cast<int32_t>(flags));
+}
+
+// The Dolby SW DAP fades to the unprocessed signal while bypassed.
+status_t EffectModule::setDolbyBypass(bool bypass)
+{
+    if (!isDolbyDapSw()) {
+        return NO_ERROR;
+    }
+    return setDolbyParam(kDolbyParamBypass, bypass ? 1 : 0);
 }
 
 status_t EffectModule::setDolbyParam(int32_t key, int32_t value)
