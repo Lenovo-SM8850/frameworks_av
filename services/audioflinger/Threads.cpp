@@ -1940,6 +1940,7 @@ status_t ThreadBase::addEffect_ll(const sp<IAfEffectModule>& effect)
     effect->setInputDevice(inDeviceTypeAddr());
     effect->setMode(mAfThreadCallback->getMode());
     effect->setAudioSource(mAudioSource);
+    effect->setDolbyIoHandle(mId);
 
     return NO_ERROR;
 }
