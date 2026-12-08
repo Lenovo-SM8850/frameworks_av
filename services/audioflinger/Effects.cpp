@@ -1523,6 +1523,59 @@ status_t EffectModule::setAudioSource(audio_source_t source)
     return status;
 }
 
+// Dolby SW DAP
+static const effect_uuid_t kDolbyDapSwUuid =
+{ 0x9d4921da, 0x8225, 0x4f29, 0xaefa, {0x39, 0x53, 0x7a, 0x04, 0xbc, 0xaa} };
+
+// Dolby volume listeners: music, ring, alarm and notification
+static const effect_uuid_t kDolbyVolumeListenerUuids[] = {
+    { 0x40f66c8b, 0x5aa5, 0x4345, 0x8919, {0x53, 0xec, 0x43, 0x1a, 0xaa, 0x98} },
+    { 0x21d14087, 0x558a, 0x4f21, 0x94a9, {0x50, 0x02, 0xdc, 0xe6, 0x4b, 0xce} },
+    { 0x6aff229c, 0x30c6, 0x4cc8, 0x9957, {0xdb, 0xfe, 0x5c, 0x1b, 0xd7, 0xf6} },
+    { 0x1f0091e3, 0x6ad8, 0x40fe, 0x9b09, {0x59, 0x48, 0xf9, 0xa2, 0x6e, 0x7e} },
+};
+
+// Dolby effect parameter that carries the output io handle
+static constexpr int32_t kDolbyParamIoHandle = 0x14;
+
+// The Dolby volume listeners pass the stream volume to the DAP on the same
+// output io handle, which the effect HAL learns only when the effect is
+// created. Send it again when the effect moves to another thread.
+status_t EffectModule::setDolbyIoHandle(audio_io_handle_t io)
+{
+    const auto isUuid = [this](const effect_uuid_t& uuid) {
+        return memcmp(&mDescriptor.uuid, &uuid, sizeof(effect_uuid_t)) == 0;
+    };
+    const bool isDap = mSessionId == AUDIO_SESSION_OUTPUT_MIX && isUuid(kDolbyDapSwUuid);
+    if (!isDap && std::none_of(std::begin(kDolbyVolumeListenerUuids),
+            std::end(kDolbyVolumeListenerUuids), isUuid)) {
+        return NO_ERROR;
+    }
+    audio_utils::lock_guard _l(mutex());
+    if (mStatus != NO_ERROR) {
+        return mStatus;
+    }
+    const int32_t values[] = {kDolbyParamIoHandle, io};
+    std::vector<uint8_t> request(sizeof(effect_param_t) + sizeof(values));
+    effect_param_t* param = reinterpret_cast<effect_param_t*>(request.data());
+    param->psize = sizeof(int32_t);
+    param->vsize = sizeof(int32_t);
+    memcpy(param->data, values, sizeof(values));
+    int32_t cmdStatus;
+    uint32_t size = sizeof(int32_t);
+    status_t status = mEffectInterface->command(EFFECT_CMD_SET_PARAM,
+                                                request.size(),
+                                                request.data(),
+                                                &size,
+                                                &cmdStatus);
+    if (status == NO_ERROR) {
+        status = cmdStatus;
+    }
+    ALOGW_IF(status != NO_ERROR, "%s: %s io %d status %d", __func__, mDescriptor.name, io,
+             status);
+    return status;
+}
+
 status_t EffectModule::setOffloaded_l(bool offloaded, audio_io_handle_t io)
 {
     audio_utils::lock_guard _l(mutex());
