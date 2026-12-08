@@ -1886,6 +1886,9 @@ status_t ThreadBase::addEffect_ll(const sp<IAfEffectModule>& effect)
     effect->setMode(mAfThreadCallback->getMode());
     effect->setAudioSource(mAudioSource);
     effect->setDolbyIoHandle(mId);
+    if (effect->isDolbyDapSw()) {
+        mDolbyDapId = 0;  // send the track state again
+    }
 
     return NO_ERROR;
 }
@@ -4098,6 +4101,38 @@ void PlaybackThread::detachAuxEffect_l(int effectId)
     }
 }
 
+// Send the Dolby SW DAP the attribute flags of the tracks it processes.
+// Fast tracks are mixed after it.
+void PlaybackThread::updateDolbyTrackFlags_l()
+{
+    sp<IAfEffectModule> dap;
+    const sp<IAfEffectChain> chain = getEffectChain_l(AUDIO_SESSION_OUTPUT_MIX);
+    if (chain != nullptr) {
+        for (size_t i = 0; i < chain->numberOfEffects(); i++) {
+            sp<IAfEffectModule> effect = chain->getEffectModule(i);
+            if (effect->isDolbyDapSw()) {
+                dap = std::move(effect);
+                break;
+            }
+        }
+    }
+    if (dap == nullptr) {
+        mDolbyDapId = 0;
+        return;
+    }
+    uint32_t flags = 0;
+    for (const sp<IAfTrackBase>& track : mActiveTracks) {
+        if (!track->isFastTrack() && track->isExternalTrack()) {
+            flags |= static_cast<uint32_t>(track->attributes().flags);
+        }
+    }
+    if (dap->id() != mDolbyDapId || flags != mDolbyDapTrackFlags) {
+        mDolbyDapId = dap->id();
+        mDolbyDapTrackFlags = flags;
+        dap->setDolbyTrackFlags(flags);
+    }
+}
+
 bool PlaybackThread::threadLoop()
 NO_THREAD_SAFETY_ANALYSIS  // manual locking of AudioFlinger
 {
@@ -4319,6 +4354,7 @@ NO_THREAD_SAFETY_ANALYSIS  // manual locking of AudioFlinger
             }
             // mMixerStatusIgnoringFastTracks is also updated internally
             mMixerStatus = prepareTracks_l(&tracksToRemove);
+            updateDolbyTrackFlags_l();
 
             mActiveTracks.updatePowerState_l(this);
 

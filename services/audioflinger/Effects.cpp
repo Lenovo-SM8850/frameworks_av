@@ -1541,8 +1541,9 @@ bool EffectModule::isDolbyDapSw() const
             && memcmp(&mDescriptor.uuid, &kDolbyDapSwUuid, sizeof(effect_uuid_t)) == 0;
 }
 
-// Dolby effect parameter that carries the output io handle
+// Dolby effect parameters: output io handle and active track attribute flags
 static constexpr int32_t kDolbyParamIoHandle = 0x14;
+static constexpr int32_t kDolbyParamTrackFlags = 0x15;
 
 // The Dolby volume listeners pass the stream volume to the DAP on the same
 // output io handle, which the effect HAL learns only when the effect is
@@ -1556,11 +1557,26 @@ status_t EffectModule::setDolbyIoHandle(audio_io_handle_t io)
             std::end(kDolbyVolumeListenerUuids), isUuid)) {
         return NO_ERROR;
     }
+    return setDolbyParam(kDolbyParamIoHandle, io);
+}
+
+// The Dolby SW DAP turns off part of its processing for content that is
+// already spatialized or must not be spatialized.
+status_t EffectModule::setDolbyTrackFlags(uint32_t flags)
+{
+    if (!isDolbyDapSw()) {
+        return NO_ERROR;
+    }
+    return setDolbyParam(kDolbyParamTrackFlags, static_cast<int32_t>(flags));
+}
+
+status_t EffectModule::setDolbyParam(int32_t key, int32_t value)
+{
     audio_utils::lock_guard _l(mutex());
     if (mStatus != NO_ERROR) {
         return mStatus;
     }
-    const int32_t values[] = {kDolbyParamIoHandle, io};
+    const int32_t values[] = {key, value};
     std::vector<uint8_t> request(sizeof(effect_param_t) + sizeof(values));
     effect_param_t* param = reinterpret_cast<effect_param_t*>(request.data());
     param->psize = sizeof(int32_t);
@@ -1576,8 +1592,8 @@ status_t EffectModule::setDolbyIoHandle(audio_io_handle_t io)
     if (status == NO_ERROR) {
         status = cmdStatus;
     }
-    ALOGW_IF(status != NO_ERROR, "%s: %s io %d status %d", __func__, mDescriptor.name, io,
-             status);
+    ALOGW_IF(status != NO_ERROR, "%s: %s param %#x value %#x status %d", __func__,
+             mDescriptor.name, key, value, status);
     return status;
 }
 

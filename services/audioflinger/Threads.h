@@ -722,6 +722,8 @@ protected:
     // NO_THREAD_SAFETY_ANALYSIS - mPatch and mAudioSource should be guarded by mutex().
                 struct audio_patch      mPatch;
                 audio_source_t          mAudioSource;
+                // Dolby SW DAP that last got the track state of this thread
+                int                     mDolbyDapId = 0;
 
                 const audio_io_handle_t mId;
     std::vector<sp<IAfEffectChain>> mEffectChains GUARDED_BY(mutex());
@@ -1149,6 +1151,9 @@ protected:
             REQUIRES(mutex(), ThreadBase_ThreadLoop) = 0;
 
     void removeTracks_l(const std::vector<sp<IAfTrackBase>>& tracksToRemove) REQUIRES(mutex());
+    void updateDolbyTrackFlags_l() REQUIRES(mutex());
+    // Track flags last sent to the Dolby SW DAP
+    uint32_t mDolbyDapTrackFlags = 0;
     status_t handleVoipVolume_l(float *volume) REQUIRES(mutex());
 
     // StreamOutHalInterfaceCallback implementation

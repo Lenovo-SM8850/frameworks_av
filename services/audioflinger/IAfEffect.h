@@ -172,6 +172,7 @@ public:
     virtual status_t setAudioSource(audio_source_t source) = 0;
     virtual status_t setDolbyIoHandle(audio_io_handle_t io) = 0;
     virtual bool isDolbyDapSw() const = 0;
+    virtual status_t setDolbyTrackFlags(uint32_t flags) = 0;
     virtual status_t setMode(audio_mode_t mode) = 0;
 
     virtual status_t start_l() = 0;

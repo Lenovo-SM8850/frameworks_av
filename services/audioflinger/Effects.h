@@ -223,6 +223,7 @@ public:
     status_t setAudioSource(audio_source_t source) final EXCLUDES_EffectBase_Mutex;
     status_t setDolbyIoHandle(audio_io_handle_t io) final EXCLUDES_EffectBase_Mutex;
     bool isDolbyDapSw() const final;
+    status_t setDolbyTrackFlags(uint32_t flags) final EXCLUDES_EffectBase_Mutex;
     status_t start_l() final REQUIRES(audio_utils::EffectChain_Mutex) EXCLUDES_EffectBase_Mutex;
     status_t stop_l() final REQUIRES(audio_utils::EffectChain_Mutex) EXCLUDES_EffectBase_Mutex;
 
@@ -231,6 +232,7 @@ public:
     bool isOffloaded_l() const final
             REQUIRES(audio_utils::EffectChain_Mutex) EXCLUDES_EffectBase_Mutex;
     void addEffectToHal_l() override REQUIRES(audio_utils::EffectChain_Mutex);
+    status_t setDolbyParam(int32_t key, int32_t value) EXCLUDES_EffectBase_Mutex;
     void release_l(const std::string& from = "") final REQUIRES(audio_utils::EffectChain_Mutex);
 
     sp<IAfEffectModule> asEffectModule() final { return this; }
