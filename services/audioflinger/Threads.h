@@ -1151,7 +1151,7 @@ protected:
             REQUIRES(mutex(), ThreadBase_ThreadLoop) = 0;
 
     void removeTracks_l(const std::vector<sp<IAfTrackBase>>& tracksToRemove) REQUIRES(mutex());
-    void updateDolbyTrackFlags_l() REQUIRES(mutex());
+    void updateDolbyDap_l() REQUIRES(mutex());
     // Space out retries of a failed parameter on the mixer thread.
     template <typename T>
     struct DolbyDapParameter {
@@ -1173,6 +1173,7 @@ protected:
         }
     };
     DolbyDapParameter<uint32_t> mDolbyDapTrackFlags;
+    DolbyDapParameter<bool> mDolbyDapBypass;
     status_t handleVoipVolume_l(float *volume) REQUIRES(mutex());
 
     // StreamOutHalInterfaceCallback implementation

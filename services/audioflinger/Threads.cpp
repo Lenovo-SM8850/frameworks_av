@@ -4112,9 +4112,27 @@ void PlaybackThread::detachAuxEffect_l(int effectId)
     }
 }
 
-// Send the Dolby SW DAP the attribute flags of the tracks it processes.
-// Fast tracks are mixed after it.
-void PlaybackThread::updateDolbyTrackFlags_l()
+// Streams the Dolby SW DAP leaves unprocessed while no music plays
+static bool isDolbyBypassStream(audio_stream_type_t stream)
+{
+    switch (stream) {
+    case AUDIO_STREAM_VOICE_CALL:
+    case AUDIO_STREAM_SYSTEM:
+    case AUDIO_STREAM_RING:
+    case AUDIO_STREAM_ALARM:
+    case AUDIO_STREAM_NOTIFICATION:
+    case AUDIO_STREAM_ENFORCED_AUDIBLE:
+    case AUDIO_STREAM_DTMF:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Send the Dolby SW DAP the attribute flags of the tracks it processes, and
+// bypass it while none of them is music and some are system, call or alert
+// sounds. Fast tracks are mixed after it.
+void PlaybackThread::updateDolbyDap_l()
 {
     sp<IAfEffectModule> dap;
     const sp<IAfEffectChain> chain = getEffectChain_l(AUDIO_SESSION_OUTPUT_MIX);
@@ -4131,19 +4149,34 @@ void PlaybackThread::updateDolbyTrackFlags_l()
         mDolbyDapId = 0;
         return;
     }
-    uint32_t flags = 0;
-    for (const sp<IAfTrackBase>& track : mActiveTracks) {
-        if (!track->isFastTrack() && track->isExternalTrack()) {
-            flags |= static_cast<uint32_t>(track->attributes().flags);
-        }
-    }
     if (dap->id() != mDolbyDapId) {
         mDolbyDapId = dap->id();
         mDolbyDapTrackFlags = {};
+        mDolbyDapBypass = {};
+    }
+    uint32_t flags = 0;
+    bool hasMusic = false;
+    bool hasBypassStream = false;
+    for (const sp<IAfTrackBase>& track : mActiveTracks) {
+        if (track->isFastTrack() || !track->isExternalTrack()) {
+            continue;
+        }
+        flags |= static_cast<uint32_t>(track->attributes().flags);
+        const audio_stream_type_t stream = track->asIAfTrack()->streamType();
+        hasMusic |= stream == AUDIO_STREAM_MUSIC;
+        hasBypassStream |= isDolbyBypassStream(stream);
     }
     mDolbyDapTrackFlags.update(flags, [&](uint32_t value) {
         return dap->setDolbyTrackFlags(value);
     });
+    if (!dap->isEnabled()) {
+        mDolbyDapBypass = {};  // send it again once enabled
+    } else if (mActiveTracks.size() != 0) {  // keep the last state while nothing plays
+        const bool bypass = !hasMusic && hasBypassStream;
+        mDolbyDapBypass.update(bypass, [&](bool value) {
+            return dap->setDolbyBypass(value);
+        });
+    }
 }
 
 bool PlaybackThread::threadLoop()
@@ -4367,7 +4400,7 @@ NO_THREAD_SAFETY_ANALYSIS  // manual locking of AudioFlinger
             }
             // mMixerStatusIgnoringFastTracks is also updated internally
             mMixerStatus = prepareTracks_l(&tracksToRemove);
-            updateDolbyTrackFlags_l();
+            updateDolbyDap_l();
 
             mActiveTracks.updatePowerState_l(this);
 
