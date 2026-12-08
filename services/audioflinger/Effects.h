@@ -224,6 +224,7 @@ public:
     status_t setDolbyIoHandle(audio_io_handle_t io) final EXCLUDES_EffectBase_Mutex;
     bool isDolbyDapSw() const final;
     status_t setDolbyTrackFlags(uint32_t flags) final EXCLUDES_EffectBase_Mutex;
+    status_t setDolbyBypass(bool bypass) final EXCLUDES_EffectBase_Mutex;
     status_t start_l() final REQUIRES(audio_utils::EffectChain_Mutex) EXCLUDES_EffectBase_Mutex;
     status_t stop_l() final REQUIRES(audio_utils::EffectChain_Mutex) EXCLUDES_EffectBase_Mutex;
 

@@ -1151,9 +1151,10 @@ protected:
             REQUIRES(mutex(), ThreadBase_ThreadLoop) = 0;
 
     void removeTracks_l(const std::vector<sp<IAfTrackBase>>& tracksToRemove) REQUIRES(mutex());
-    void updateDolbyTrackFlags_l() REQUIRES(mutex());
-    // Track flags last sent to the Dolby SW DAP
-    uint32_t mDolbyDapTrackFlags = 0;
+    void updateDolbyDap_l() REQUIRES(mutex());
+    // Track state last sent to the Dolby SW DAP
+    std::optional<uint32_t> mDolbyDapTrackFlags;
+    std::optional<bool> mDolbyDapBypass;
     status_t handleVoipVolume_l(float *volume) REQUIRES(mutex());
 
     // StreamOutHalInterfaceCallback implementation
