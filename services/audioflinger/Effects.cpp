@@ -1535,6 +1535,12 @@ static const effect_uuid_t kDolbyVolumeListenerUuids[] = {
     { 0x1f0091e3, 0x6ad8, 0x40fe, 0x9b09, {0x59, 0x48, 0xf9, 0xa2, 0x6e, 0x7e} },
 };
 
+bool EffectModule::isDolbyDapSw() const
+{
+    return mSessionId == AUDIO_SESSION_OUTPUT_MIX
+            && memcmp(&mDescriptor.uuid, &kDolbyDapSwUuid, sizeof(effect_uuid_t)) == 0;
+}
+
 // Dolby effect parameter that carries the output io handle
 static constexpr int32_t kDolbyParamIoHandle = 0x14;
 
@@ -1546,8 +1552,7 @@ status_t EffectModule::setDolbyIoHandle(audio_io_handle_t io)
     const auto isUuid = [this](const effect_uuid_t& uuid) {
         return memcmp(&mDescriptor.uuid, &uuid, sizeof(effect_uuid_t)) == 0;
     };
-    const bool isDap = mSessionId == AUDIO_SESSION_OUTPUT_MIX && isUuid(kDolbyDapSwUuid);
-    if (!isDap && std::none_of(std::begin(kDolbyVolumeListenerUuids),
+    if (!isDolbyDapSw() && std::none_of(std::begin(kDolbyVolumeListenerUuids),
             std::end(kDolbyVolumeListenerUuids), isUuid)) {
         return NO_ERROR;
     }
@@ -3190,6 +3195,10 @@ bool EffectChain::isRawCompatible() const
 {
     audio_utils::lock_guard _l(mutex());
     for (const auto &effect : mEffects) {
+        // Like FAST below: the Dolby SW DAP does not deny RAW
+        if (effect->isDolbyDapSw()) {
+            continue;
+        }
         if (effect->isProcessImplemented()) {
             return false;
         }
@@ -3202,6 +3211,10 @@ bool EffectChain::isFastCompatible() const
 {
     audio_utils::lock_guard _l(mutex());
     for (const auto &effect : mEffects) {
+        // The fast mixer mixes these tracks after the Dolby SW DAP, so they skip it
+        if (effect->isDolbyDapSw()) {
+            continue;
+        }
         if (effect->isProcessImplemented()
                 && effect->isImplementationSoftware()) {
             return false;
