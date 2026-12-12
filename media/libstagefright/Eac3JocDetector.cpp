@@ -69,10 +69,22 @@ const uint8_t* findSyncWord(const uint8_t* data, size_t size, size_t pos) {
     return nullptr;
 }
 
-// Parses the E-AC-3 bsi of a frame that is known to fit in the buffer. Only
-// independent substream 0 decides the result; other substreams are skipped by
-// the caller using the frame size.
-FrameDecision parseIndependentSubstream0(const uint8_t* frame, size_t size) {
+size_t ac3FrameBytes(uint8_t code) {
+    static constexpr uint16_t kBitrateKbps[] = {
+        32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640,
+    };
+    const unsigned index = (code & 0x3f) / 2;
+    if (index >= sizeof(kBitrateKbps) / sizeof(kBitrateKbps[0])) return 0;
+    const unsigned rate = kBitrateKbps[index];
+    switch (code >> 6) {
+        case 0: return rate * 4;
+        case 1: return 2 * (rate * 320 / 147 + (code & 1)); // 44.1 kHz, alternating word counts
+        case 2: return rate * 6;
+        default: return 0;
+    }
+}
+
+FrameDecision parseSubstream0(const uint8_t* frame, size_t size, bool afterCore) {
     BitReader reader(frame + 2, size - 2);
     uint32_t strmtyp;
     uint32_t substreamid;
@@ -96,7 +108,7 @@ FrameDecision parseIndependentSubstream0(const uint8_t* frame, size_t size) {
     if (!reader.readBits(3, &acmod) || !reader.readBits(1, &lfeon)) {
         return FrameDecision::kIncomplete;
     }
-    if ((strmtyp != 0 && strmtyp != 2) || substreamid != 0) {
+    if (strmtyp == 3 || (strmtyp == 1 && !afterCore) || substreamid != 0) {
         return FrameDecision::kSkip;
     }
     // bsid was validated by the caller before the frame size was checked.
@@ -119,7 +131,12 @@ FrameDecision parseIndependentSubstream0(const uint8_t* frame, size_t size) {
             return FrameDecision::kIncomplete;
         }
     }
-    // strmtyp == 1 was excluded above, so chanmap is not present.
+    if (strmtyp == 1) {
+        uint32_t chanmape;
+        if (!reader.readBits(1, &chanmape) || (chanmape && !reader.skipBits(16))) {
+            return FrameDecision::kIncomplete;
+        }
+    }
     uint32_t mixmdate;
     if (!reader.readBits(1, &mixmdate)) {
         return FrameDecision::kIncomplete;
@@ -272,7 +289,7 @@ FrameDecision parseIndependentSubstream0(const uint8_t* frame, size_t size) {
         }
         // flag_ec3_extension_type_a is the least significant bit of the first
         // addbsi byte; when set, complexity_index_type_a follows it.
-        const bool hasExtensionTypeA = (firstAddbsiByte & 1u) != 0;
+        const bool hasExtensionTypeA = addbsil >= 1 && (firstAddbsiByte & 1u) != 0;
         if (!reader.skipBits(static_cast<size_t>(addbsil) * 8)) {
             return FrameDecision::kIncomplete;
         }
@@ -283,10 +300,12 @@ FrameDecision parseIndependentSubstream0(const uint8_t* frame, size_t size) {
 
 } // namespace
 
-Eac3JocResult detectEac3Joc(const uint8_t* data, size_t size) {
+Eac3JocResult detectEac3Joc(const uint8_t* data, size_t size, bool* pendingCore) {
     if (data == nullptr || size < 2) {
         return Eac3JocResult::kUnknown;
     }
+    bool afterCore = pendingCore && *pendingCore;
+    if (pendingCore) *pendingCore = false;
     size_t pos = 0;
     while (pos + 1 < size) {
         const uint8_t* sync = findSyncWord(data, size, pos);
@@ -304,19 +323,18 @@ Eac3JocResult detectEac3Joc(const uint8_t* data, size_t size) {
             pos = candidate + 1;
             continue;
         }
-        if (bsid <= 8) {
-            // An AC-3 frame keeps bsid at the same bit position. Require a valid
-            // sample rate and frame size code so that a stray sync word inside
-            // E-AC3 data cannot end the scan.
-            const uint8_t fscod = sync[4] >> 6;
-            const uint8_t frmsizecod = sync[4] & 0x3f;
-            if (fscod != 3 && frmsizecod < 38) {
-                return Eac3JocResult::kNotJoc;
+        if (bsid <= 10) {
+            const size_t coreSize = ac3FrameBytes(sync[4]);
+            if (coreSize == 0 || coreSize > size - candidate) {
+                pos = candidate + 1;
+                continue;
             }
-            pos = candidate + 1;
+            if (afterCore) return Eac3JocResult::kNotJoc;
+            afterCore = true;
+            pos = candidate + coreSize;
             continue;
         }
-        if (bsid < 11 || bsid > 16) {
+        if (bsid > 16) {
             pos = candidate + 1;
             continue;
         }
@@ -327,7 +345,7 @@ Eac3JocResult detectEac3Joc(const uint8_t* data, size_t size) {
             pos = candidate + 1;
             continue;
         }
-        switch (parseIndependentSubstream0(sync, frameSize)) {
+        switch (parseSubstream0(sync, frameSize, afterCore)) {
             case FrameDecision::kJoc:
                 return Eac3JocResult::kJoc;
             case FrameDecision::kNotJoc:
@@ -340,6 +358,7 @@ Eac3JocResult detectEac3Joc(const uint8_t* data, size_t size) {
                 break;
         }
     }
+    if (pendingCore) *pendingCore = afterCore && pos == size;
     return Eac3JocResult::kUnknown;
 }
 
