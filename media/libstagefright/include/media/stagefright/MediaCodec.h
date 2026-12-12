@@ -845,6 +845,7 @@ private:
     // E-AC3 JOC (Atmos) detection state for the ordinary E-AC3 decoder path.
     bool mEac3JocDetectionArmed = false;
     bool mEac3JocReported = false;
+    bool mEac3PendingCore = false;
     Eac3JocResult mEac3JocDetectionResult = Eac3JocResult::kUnknown;
     int32_t mEac3JocBuffersScanned = 0;
 

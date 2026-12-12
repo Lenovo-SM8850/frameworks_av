@@ -4659,6 +4659,7 @@ inline void MediaCodec::initClientConfigParcel(ClientConfigParcel& clientConfig)
 void MediaCodec::resetEac3JocDetection(bool resetReportedState) {
     mEac3JocDetectionResult = Eac3JocResult::kUnknown;
     mEac3JocBuffersScanned = 0;
+    mEac3PendingCore = false;
     if (resetReportedState) mEac3JocReported = false;
 }
 
@@ -4673,7 +4674,8 @@ void MediaCodec::maybeDetectEac3Joc(const sp<MediaCodecBuffer>& buffer, uint32_t
     if (mEac3JocBuffersScanned >= kMaxEac3JocBuffersToScan) return;
     ++mEac3JocBuffersScanned;
     if (buffer == nullptr || buffer->size() == 0) return;
-    const Eac3JocResult result = detectEac3Joc(buffer->data(), buffer->size());
+    const Eac3JocResult result =
+            detectEac3Joc(buffer->data(), buffer->size(), &mEac3PendingCore);
     if (result == Eac3JocResult::kUnknown) return;
     mEac3JocDetectionResult = result;
     const bool immersiveAudio = result == Eac3JocResult::kJoc;
